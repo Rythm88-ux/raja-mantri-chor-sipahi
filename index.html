@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Raja Mantri Chor Sipahi</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #0f172a;
+      color: #e5e7eb;
+      margin: 0;
+    }
+    .container {
+      max-width: 900px;
+      margin: 24px auto 40px;
+      padding: 0 16px;
+    }
+    h1 {
+      text-align: center;
+      margin-bottom: 24px;
+      color: #f97316;
+    }
+    .section {
+      background: #111827;
+      border-radius: 10px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+      padding: 16px 18px;
+      border: 1px solid #1f2937;
+      margin-bottom: 12px;
+    }
+    .section h2 {
+      margin-top: 0;
+      margin-bottom: 10px;
+      font-size: 1.1rem;
+      color: #38bdf8;
+    }
+    input {
+      width: 100%;
+      padding: 8px 10px;
+      margin-bottom: 8px;
+      border-radius: 6px;
+      border: 1px solid #374151;
+      background: #020617;
+      color: #e5e7eb;
+    }
+    input::placeholder {
+      color: #6b7280;
+    }
+    button {
+      padding: 8px 12px;
+      margin: 4px 4px 4px 0;
+      border-radius: 6px;
+      border: none;
+      background: #4f46e5;
+      color: white;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    button:hover {
+      background: #6366f1;
+    }
+    #result-box, #output {
+      background: #020617;
+      padding: 10px;
+      white-space: pre-wrap;
+      border-radius: 6px;
+      border: 1px solid #1f2937;
+      font-family: "Fira Code", monospace;
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1>Raja Mantri Chor Sipahi</h1>
+
+    <!-- Create Room -->
+    <div class="section">
+      <h2>Create Room (Host)</h2>
+      <input id="create-name" placeholder="Your name">
+      <input id="create-max-rounds" type="number" min="1" max="20" value="3" placeholder="Rounds">
+      <button onclick="createRoom()">Create</button>
+      <p id="create-result"></p>
+    </div>
+
+    <!-- Join Room -->
+    <div class="section">
+      <h2>Join Room</h2>
+      <input id="join-room-id" placeholder="Room ID">
+      <input id="join-name" placeholder="Your name">
+      <button onclick="joinRoom()">Join</button>
+      <p id="join-result"></p>
+    </div>
+
+    <!-- Hidden: current room & player -->
+    <input id="current-room-id" type="hidden">
+    <input id="current-player-id" type="hidden">
+
+    <!-- Room actions -->
+    <div class="section">
+      <h2>Room Actions</h2>
+      <button id="btn-assign" onclick="assignRoles()">Assign Roles (host only)</button>
+      <button id="btn-see-role" onclick="seeMyRole()">See My Role</button>
+      <button id="btn-list-players" onclick="listPlayers()">List Players</button>
+      <button id="btn-show-result" onclick="showResult()">Show Result</button>
+      <button id="btn-next-round" onclick="nextRound()">Next Round (host)</button>
+      <span id="round-label"></span>
+      <p id="output"></p>
+    </div>
+
+    <!-- Result / leaderboard -->
+    <div class="section">
+      <h2>Result / Leaderboard</h2>
+      <pre id="result-box"></pre>
+    </div>
+  </div>
+
+  <!-- Modal for roles and round results -->
+  <div id="result-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); align-items:center; justify-content:center;">
+    <div style="background:#111827; padding:16px 20px; border-radius:10px; max-width:420px; width:90%;">
+      <h2 id="modal-title" style="margin-top:0; color:#f97316;">Modal</h2>
+      <pre id="modal-body" style="white-space:pre-wrap; font-size:0.85rem;"></pre>
+      <div id="modal-guess-container" style="margin-top:10px;"></div>
+      <div style="text-align:right; margin-top:10px;">
+        <button id="btn-modal-close" onclick="closeResultModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const BASE = "http://127.0.0.1:8000";
+    let isHost = false;
+    let statusInterval = null;
+    let roleShown = false;
+    let roundResultShown = false;
+
+    // Poll room status every 2s
+    statusInterval = setInterval(async () => {
+      const roomId = document.getElementById("current-room-id").value;
+      if (!roomId) return;
+      const res = await fetch(BASE + `/room/status/${roomId}`);
+      const data = await res.json();
+      if (data.error) return;
+      applyGameState(data);
+    }, 2000);
+
+    async function createRoom() {
+      const name = document.getElementById("create-name").value;
+      const maxRounds = parseInt(
+        document.getElementById("create-max-rounds").value || "3",
+        10
+      );
+
+      const res = await fetch(BASE + "/room/create", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ player_name: name, max_rounds: maxRounds })
+      });
+      const data = await res.json();
+      document.getElementById("create-result").innerText =
+        "Room ID: " + data.room_id;
+
+      document.getElementById("current-room-id").value = data.room_id;
+      document.getElementById("current-player-id").value = data.player_id;
+
+      isHost = true;
+      document.getElementById("output").innerText =
+        "Room created. Share the Room ID with friends.";
+    }
+
+    async function joinRoom() {
+      const roomId = document.getElementById("join-room-id").value;
+      const name = document.getElementById("join-name").value;
+      const res = await fetch(BASE + "/room/join", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ room_id: roomId, player_name: name })
+      });
+      const data = await res.json();
+      document.getElementById("join-result").innerText =
+        data.error ? "Error: " + data.error : "Joined room as " + name;
+
+      document.getElementById("current-room-id").value = roomId;
+      document.getElementById("current-player-id").value = data.player_id;
+      isHost = false;
+      document.getElementById("output").innerText =
+        "Joined room. Wait for host to start the game.";
+    }
+
+    async function assignRoles() {
+      if (!isHost) {
+        alert("Only the host can start the game and assign roles.");
+        return;
+      }
+      const roomId = document.getElementById("current-room-id").value;
+      const res = await fetch(BASE + "/room/assign/" + roomId, {
+        method: "POST"
+      });
+      const data = await res.json();
+      document.getElementById("output").innerText =
+        data.error
+          ? "Error: " + data.error
+          : "Roles assigned. Everyone will see their role popup.";
+      roleShown = false;
+      roundResultShown = false;
+    }
+
+    async function seeMyRole() {
+      const roomId = document.getElementById("current-room-id").value;
+      const playerId = document.getElementById("current-player-id").value;
+      if (!roomId || !playerId) return;
+
+      const res = await fetch(BASE + `/role/me/${roomId}/${playerId}`);
+      const data = await res.json();
+      if (data.error) {
+        document.getElementById("output").innerText =
+          data.error === "Roles not assigned yet"
+            ? "Host has not started the game yet."
+            : "Error: " + data.error;
+        return;
+      }
+
+      const playersRes = await fetch(BASE + `/room/players/${roomId}`);
+      const playersData = await playersRes.json();
+
+      openRoleModal(data.role, playersData.players, roomId, playerId);
+    }
+
+    async function listPlayers() {
+      const roomId = document.getElementById("current-room-id").value;
+      const res = await fetch(BASE + `/room/players/${roomId}`);
+      const data = await res.json();
+
+      if (data.error) {
+        document.getElementById("output").innerText = "Error: " + data.error;
+        return;
+      }
+
+      const names = data.players.map(p => p.name);
+      document.getElementById("output").innerText =
+        "Players in room: " + names.join(", ");
+    }
+
+    function openRoleModal(role, roomPlayers, roomId, playerId) {
+      const titleEl = document.getElementById("modal-title");
+      const bodyEl = document.getElementById("modal-body");
+      const modal = document.getElementById("result-modal");
+      const btnContainer = document.getElementById("modal-guess-container");
+
+      titleEl.innerText = "Your Role";
+      btnContainer.innerHTML = "";
+
+      if (role !== "Mantri") {
+        bodyEl.innerText = `You are: ${role}\n\nWait for Mantri to guess.`;
+        modal.style.display = "flex";
+        return;
+      }
+
+      bodyEl.innerText = `You are: ${role}\n\nChoose who you think is Chor:\n\n`;
+
+      const players = roomPlayers.filter(p => p.player_id !== playerId);
+      players.forEach(p => {
+        const btn = document.createElement("button");
+        btn.innerText = p.name;
+        btn.style.marginRight = "6px";
+        btn.onclick = () => makeGuessOnPlayer(roomId, p.player_id, p.name);
+        btnContainer.appendChild(btn);
+      });
+
+      modal.style.display = "flex";
+    }
+
+    async function showMyRolePopupOnce() {
+      if (roleShown) return;
+      const roomId = document.getElementById("current-room-id").value;
+      const playerId = document.getElementById("current-player-id").value;
+      if (!roomId || !playerId) return;
+
+      const res = await fetch(BASE + `/role/me/${roomId}/${playerId}`);
+      const data = await res.json();
+      if (data.error) return;
+
+      const playersRes = await fetch(BASE + `/room/players/${roomId}`);
+      const playersData = await playersRes.json();
+
+      openRoleModal(data.role, playersData.players, roomId, playerId);
+      roleShown = true;
+    }
+
+    async function autoOpenResultOnce() {
+      if (roundResultShown) return;
+      const roomId = document.getElementById("current-room-id").value;
+      if (!roomId) return;
+
+      const res = await fetch(BASE + `/result/${roomId}`);
+      const result = await res.json();
+      if (result.error) return;
+
+      const lines = result.players
+        .slice()
+        .sort((a, b) => b.total_score - a.total_score)
+        .map(p => `${p.name}: +${p.round_score} this round, ${p.total_score} total`)
+        .join("\n");
+
+      let header = `Round ${result.round}/${result.max_rounds}\n\n`;
+      openResultModal("Round result", header + lines);
+      roundResultShown = true;
+    }
+
+    async function makeGuessOnPlayer(roomId, guessedPlayerId, guessedName) {
+      const res = await fetch(BASE + `/guess/${roomId}`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ guessed_player_id: guessedPlayerId })
+      });
+      const guessData = await res.json();
+      if (guessData.error) {
+        document.getElementById("output").innerText = "Error: " + guessData.error;
+        return;
+      }
+
+      // Show result popup for Mantri immediately
+      const resultRes = await fetch(BASE + `/result/${roomId}`);
+      const result = await resultRes.json();
+      if (result.error) {
+        document.getElementById("output").innerText = "Error: " + result.error;
+        return;
+      }
+
+      const chor = result.players.find(p => p.role === "Chor");
+      const correct = chor && chor.player_id === guessedPlayerId;
+
+      let header = `Round ${result.round}/${result.max_rounds}\n`;
+      header += `You guessed: ${guessedName}\n`;
+      header += correct
+        ? "Result: Correct guess!\n\n"
+        : "Result: Wrong guess, Chor stole your points!\n\n";
+
+      const lines = result.players
+        .slice()
+        .sort((a, b) => b.total_score - a.total_score)
+        .map(p => `${p.name}: +${p.round_score} this round, ${p.total_score} total`)
+        .join("\n");
+
+      openResultModal("Round result", header + lines);
+      document.getElementById("output").innerText = "";
+      roundResultShown = true; // so autoOpenResultOnce doesn't repeat
+    }
+
+    async function showResult() {
+      const roomId = document.getElementById("current-room-id").value;
+      const res = await fetch(BASE + `/result/${roomId}`);
+      const result = await res.json();
+
+      if (result.error) {
+        document.getElementById("output").innerText = "Error: " + result.error;
+        return;
+      }
+
+      const players = result.players.slice()
+        .sort((a, b) => b.total_score - a.total_score);
+
+      let lines = `Round ${result.round}/${result.max_rounds}\n`;
+      lines += "-------------------------------\n";
+      lines += "Pos  Name        Total  Round\n";
+      lines += "-------------------------------\n";
+
+      players.forEach((p, idx) => {
+        const pos = idx + 1;
+        const name = p.name.padEnd(10, " ");
+        const total = String(p.total_score).padStart(5, " ");
+        const round = String(p.round_score).padStart(5, " ");
+        lines += `${pos}.  ${name}  ${total}  ${round}\n`;
+      });
+
+      document.getElementById("result-box").innerText = lines;
+      document.getElementById("output").innerText = "";
+    }
+
+    function applyGameState(status) {
+      const assignBtn = document.getElementById("btn-assign");
+      const seeRoleBtn = document.getElementById("btn-see-role");
+      const showResultBtn = document.getElementById("btn-show-result");
+      const nextRoundBtn = document.getElementById("btn-next-round");
+
+      const phase = status.phase;
+      const playerCount = status.player_count;
+
+      assignBtn.disabled = true;
+      seeRoleBtn.disabled = true;
+      showResultBtn.disabled = true;
+      nextRoundBtn.disabled = true;
+
+      if (phase === "lobby" && isHost && playerCount === 4) {
+        assignBtn.disabled = false;
+        document.getElementById("output").innerText =
+          "Waiting for host to start the game.";
+      }
+
+      if (phase === "role_view") {
+        showMyRolePopupOnce();
+        seeRoleBtn.disabled = false;
+        document.getElementById("output").innerText =
+          "Game started. Check your role.";
+      }
+
+      if (phase === "result") {
+        showResultBtn.disabled = false;
+        if (isHost) nextRoundBtn.disabled = false;
+        document.getElementById("output").innerText =
+          "Round finished. Check the result.";
+        autoOpenResultOnce();
+      }
+
+      if (phase === "finished") {
+        showResultBtn.disabled = false;
+        document.getElementById("output").innerText = "Game finished.";
+      }
+
+      document.getElementById("round-label").innerText =
+        `Round ${status.round}/${status.max_rounds}`;
+    }
+
+    function openResultModal(title, body) {
+      document.getElementById("modal-title").innerText = title;
+      document.getElementById("modal-body").innerText = body;
+      document.getElementById("modal-guess-container").innerHTML = "";
+      const m = document.getElementById("result-modal");
+      m.style.display = "flex";
+    }
+
+    function closeResultModal() {
+      document.getElementById("result-modal").style.display = "none";
+    }
+
+    async function nextRound() {
+      if (!isHost) {
+        alert("Only host can start the next round.");
+        return;
+      }
+      const roomId = document.getElementById("current-room-id").value;
+      const res = await fetch(BASE + `/room/next_round/${roomId}`, {
+        method: "POST"
+      });
+      const data = await res.json();
+      if (data.error) {
+        document.getElementById("output").innerText = "Error: " + data.error;
+        return;
+      }
+
+      if (data.phase === "finished") {
+        const finalRes = await fetch(BASE + `/result/${roomId}`);
+        const finalData = await finalRes.json();
+        const sorted = finalData.players.slice()
+          .sort((a,b) => b.total_score - a.total_score);
+        let body = "Game over!\n\nFinal positions:\n";
+        sorted.forEach((p, idx) => {
+          body += `${idx + 1}. ${p.name} - ${p.total_score}\n`;
+        });
+        openResultModal("Final standings", body);
+        document.getElementById("output").innerText = "Game finished.";
+      } else {
+        roleShown = false;
+        roundResultShown = false;
+        document.getElementById("output").innerText =
+          `Round ${data.round}/${data.max_rounds} starting soon. Wait for host to assign roles.`;
+      }
+    }
+  </script>
+</body>
+</html>
